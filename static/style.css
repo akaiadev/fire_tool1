@@ -1,0 +1,62 @@
+:root {
+  color-scheme: light;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  background: #f0f3ee;
+  color: #202b25;
+  --line: #d7dfd6;
+  --ink: #254938;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+header, main { width: min(1510px, 100% - 48px); margin-inline: auto; }
+header { display: flex; padding: 27px 0 22px; justify-content: space-between; align-items: center; gap: 12px; }
+h1 { margin: 0; color: #20372a; font-size: clamp(1.45rem, 3vw, 2.45rem); letter-spacing: -.035em; }
+header p { margin: .28rem 0 0; color: #506156; }
+.mode { display: flex; align-items: center; gap: .45rem; white-space: nowrap; padding: .6rem .8rem; border: 1px solid var(--line); background: white; border-radius: 9px; }
+input[type=checkbox] { margin: 0; width: 1rem; height: 1rem; accent-color: var(--ink); }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(315px, 370px); align-items: start; gap: 18px; padding-bottom: 24px; }
+.map-card, .panel { border: 1px solid var(--line); border-radius: 14px; background: #fbfcfa; overflow: hidden; box-shadow: 0 3px 12px #20372a0b; }
+.toolbar { padding: 13px 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.layer { margin-left: auto; display: flex; align-items: center; gap: 7px; color: #425649; font-size: .86rem; }
+button, select, input { font: inherit; }
+button { color: #234334; border: 1px solid #c8d6cc; background: #fff; padding: .52rem .68rem; border-radius: 7px; cursor: pointer; font-weight: 600; }
+button:hover { background: #e7efe7; }
+button[aria-pressed=true], button.primary { color: white; background: var(--ink); border-color: var(--ink); }
+button:disabled { opacity: .6; cursor: wait; }
+:focus-visible { outline: 2px solid #376b96; outline-offset: 2px; }
+#map { position: relative; height: clamp(390px, 66vh, 760px); background: #dfe9df; overflow: hidden; touch-action: none; isolation: isolate; border-block: 1px solid var(--line); }
+#tiles, #overlay { position: absolute; inset: 0; pointer-events: none; }
+#tiles img { position: absolute; width: 256px; height: 256px; }
+.zoom { position: absolute; top: 12px; left: 12px; display: grid; gap: 3px; }
+.zoom button { font-size: 1.15rem; width: 36px; padding: .3rem; }
+.attribution { position: absolute; bottom: 0; right: 0; font-size: .7rem; color: #193247; padding: .2rem .4rem; background: #fffffff0; }
+.map-hint { margin: 10px 15px 4px; color: #415449; font-size: .86rem; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 13px; padding: 9px 15px 14px; font-size: .82rem; }
+.legend span { display: inline-flex; gap: 5px; align-items: center; }
+.legend i { display: inline-block; width: .75rem; height: .75rem; border-radius: 2px; border: 1px solid #0002; }
+.panel { padding: 17px; }
+h2 { font-size: 1.22rem; margin: 0 0 14px; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 9px; }
+.fields[hidden] { display: none; }
+.fields label, .date-field { display: grid; gap: 5px; color: #43554a; align-content: end; font-size: .85rem; }
+.fields input, select, input[type=date] { width: 100%; min-width: 0; color: #23332a; background: #fff; border: 1px solid #cbd6cc; border-radius: 6px; padding: .42rem .45rem; }
+.date-field { margin-top: 11px; }
+.input-hint, .heat p { font-size: .84rem; color: #4a5e50; margin: 9px 0; }
+.primary { width: 100%; }
+.result { margin-top: 15px; overflow-wrap: anywhere; }
+.result:empty { display: none; }
+.result h3 { font-size: 1rem; color: #23392d; margin: 0 0 8px; }
+dl { margin: 7px 0; display: grid; grid-template-columns: 1fr minmax(0, 1fr); gap: 5px 8px; font-size: .85rem; align-items: baseline; }
+dt { color: #4b5c50; }
+dd { margin: 0; font-weight: 600; }
+.status { margin: 7px 0; font-size: .87rem; color: #4a3c27; }
+.heat { margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--line); }
+.heat summary { cursor: pointer; font-weight: 600; }
+.heat button { margin: 8px 0; }
+.api-link { display: inline-block; margin-top: 13px; color: #27563e; font-size: .85rem; }
+@media (max-width: 830px) {
+  header, main { width: calc(100% - 24px); }
+  header { flex-wrap: wrap; padding-top: 16px; }
+  main { grid-template-columns: 1fr; }
+  #map { height: min(52vh, 540px); min-height: 290px; }
+}

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Лесная пожарная опасность</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/map.js"></script>
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <header>
+    <div><h1>Лесная пожарная опасность</h1><p>Оценка по погоде и данным о местности</p></div>
+    <label class="mode"><input id="demo" type="checkbox"> Демо-данные</label>
+  </header>
+  <main>
+    <section class="map-card" aria-label="Интерактивная карта">
+      <div class="toolbar">
+        <button id="point-mode" type="button" aria-pressed="true">Точка</button>
+        <button id="area-mode" type="button" aria-pressed="false">Прямоугольник</button>
+        <label class="layer">Слой
+          <select id="layer">
+            <option value="weather">Класс по погоде</option>
+            <option value="natural">Природный класс</option>
+            <option value="cover">Покрытие местности</option>
+          </select>
+        </label>
+      </div>
+      <div id="map" aria-label="Карта. Клик для точки, два клика для прямоугольника.">
+        <div id="tiles"></div>
+        <canvas id="overlay"></canvas>
+        <div class="zoom"><button id="zoom-plus" type="button" aria-label="Приблизить">+</button><button id="zoom-minus" type="button" aria-label="Отдалить">−</button></div>
+        <a class="attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
+      </div>
+      <p class="map-hint" id="map-hint">Нажмите на карту, чтобы выбрать точку. Перетаскивайте карту для перемещения.</p>
+      <div class="legend" id="legend" aria-label="Легенда"></div>
+    </section>
+    <section class="panel" aria-label="Параметры и результаты">
+      <form id="assessment">
+        <h2 id="form-title">Оценка по точке</h2>
+        <div class="fields" id="point-fields">
+          <label>Широта<input id="lat" aria-label="Широта" type="number" step="any" min="-85.051128" max="85.051128" value="55.65" required></label>
+          <label>Долгота<input id="lon" aria-label="Долгота" type="number" step="any" min="-180" max="179.999999" value="37.2" required></label>
+          <label>Тип леса<input id="forest-type" type="text" maxlength="120" placeholder="Из лесоустройства"></label>
+          <label>Природный класс<select id="natural-class"><option value="">Из лесоустройства</option><option value="1">I</option><option value="2">II</option><option value="3">III</option><option value="4">IV</option><option value="5">V</option></select></label>
+        </div>
+        <div class="fields" id="area-fields" hidden>
+          <label>Юг<input id="south" type="number" step="any" value="55.2" required disabled></label>
+          <label>Запад<input id="west" type="number" step="any" value="35.85" required disabled></label>
+          <label>Север<input id="north" type="number" step="any" value="56.1" required disabled></label>
+          <label>Восток<input id="east" type="number" step="any" value="39.0" required disabled></label>
+          <label>Шаг сетки, км<input id="cell-km" type="number" min="1" max="100" step="any" value="15" required disabled></label>
+        </div>
+        <label class="date-field">Дата оценки<input id="date" type="date" min="1979-02-01"></label>
+        <p class="input-hint" id="mode-note">Погода из Open-Meteo.</p>
+        <button id="calculate" class="primary" type="submit">Рассчитать</button>
+      </form>
+      <div id="result" class="result" aria-live="polite"></div>
+      <details class="heat">
+        <summary>Тепловой поток до объекта</summary>
+        <form id="heat">
+          <p>Параметры сценария горения и облучаемого материала.</p>
+          <div class="fields">
+            <label>Вид пожара<select name="fire_type" id="fire-type"><option value="surface">Низовой</option><option value="crown">Верховой</option></select></label>
+            <label>Расстояние, м<input name="distance_m" type="number" min="0.001" max="100000" step="any" value="25" required></label>
+            <label>Высота пламени, м<input name="flame_height_m" id="flame-height" type="number" min="0.001" max="10000" step="any" value="1.5" required></label>
+            <label>Ширина пламени, м<input name="flame_width_m" id="flame-width" type="number" min="0.001" max="10000" step="any" value="5" required></label>
+            <label>Температура пламени, K<input name="flame_temperature_k" type="number" min="1" max="4000" step="any" value="1273" required></label>
+            <label>Степень черноты пламени<input name="flame_emissivity" type="number" min="0.001" max="1" step="any" value="0.7" required></label>
+            <label>Допустимая температура, K<input name="target_temperature_k" type="number" min="1" max="4000" step="any" value="663" required></label>
+            <label>Степень черноты материала<input name="target_emissivity" type="number" min="0.001" max="1" step="any" value="0.9" required></label>
+            <label>Критический поток, кВт/м²<input name="critical_flux_kw_m2" type="number" min=".001" max="1000" step="any" value="13.9" required></label>
+            <label>Смещение по ширине, м<input name="offset_x_m" type="number" min="-10000" max="10000" step="any" value="0" required></label>
+            <label>Смещение по высоте, м<input name="offset_y_m" type="number" min="-10000" max="10000" step="any" value="0" required></label>
+          </div>
+          <button type="submit">Рассчитать поток</button>
+        </form>
+        <div id="heat-result" aria-live="polite"></div>
+      </details>
+      <a class="api-link" href="/docs">Документация API</a>
+    </section>
+  </main>
+</body>
+</html>
