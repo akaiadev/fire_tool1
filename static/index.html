@@ -15,6 +15,11 @@
   </header>
   <main>
     <section class="map-card" aria-label="Интерактивная карта">
+      <div id="map" aria-label="Карта. Клик для точки, два клика для прямоугольника.">
+        <div id="tiles"></div>
+        <canvas id="overlay"></canvas>
+        <a class="attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
+      </div>
       <div class="toolbar">
         <button id="point-mode" type="button" aria-pressed="true">Точка</button>
         <button id="area-mode" type="button" aria-pressed="false">Прямоугольник</button>
@@ -26,12 +31,20 @@
           </select>
         </label>
       </div>
-      <div id="map" aria-label="Карта. Клик для точки, два клика для прямоугольника.">
-        <div id="tiles"></div>
-        <canvas id="overlay"></canvas>
-        <div class="zoom"><button id="zoom-plus" type="button" aria-label="Приблизить">+</button><button id="zoom-minus" type="button" aria-label="Отдалить">−</button></div>
-        <a class="attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
+      <div class="toolbar map-tools">
+        <button id="pan-mode" type="button" aria-pressed="false">✋ Перемещение</button>
+        <button id="zoom-plus" type="button" aria-label="Приблизить">+</button>
+        <button id="zoom-minus" type="button" aria-label="Отдалить">−</button>
+        <button id="export-map" type="button">Скачать PNG</button>
+        <button id="open-map" type="button">Открыть карту отдельно</button>
       </div>
+      <div id="map-readout" class="map-hint" aria-live="off"></div>
+      <form id="place-search" class="toolbar" role="search">
+        <label for="place-query">Поиск на карте</label>
+        <input id="place-query" placeholder="Например, Пироговский лесопарк" minlength="3" maxlength="120" autocomplete="off">
+        <button>Найти</button>
+        <div id="place-results" class="place-results" aria-live="polite"></div>
+      </form>
       <p class="map-hint" id="map-hint">Нажмите на карту, чтобы выбрать точку. Перетаскивайте карту для перемещения.</p>
       <div class="legend" id="legend" aria-label="Легенда"></div>
     </section>
@@ -49,7 +62,16 @@
           <label>Запад<input id="west" type="number" step="any" value="35.85" required disabled></label>
           <label>Север<input id="north" type="number" step="any" value="56.1" required disabled></label>
           <label>Восток<input id="east" type="number" step="any" value="39.0" required disabled></label>
-          <label>Шаг сетки, км<input id="cell-km" type="number" min="1" max="100" step="any" value="15" required disabled></label>
+          <label>Границы леса<select id="forest-mode"><option value="auto">Автоматически</option><option value="manual">Вручную</option></select></label>
+          <label>Шаг контура, м<input id="detail-m" type="number" min="10" max="5000" value="100" required disabled></label>
+          <label>Погодных проб<input id="sample-count" type="number" min="1" max="24" value="16" required disabled></label>
+          <label>Радиус уточнения, км<input id="refinement-km" type="number" min="0.1" max="50" step="any" value="10" required disabled></label>
+          <label>Тип леса<input id="area-forest-type" maxlength="120" placeholder="Из лесоустройства"></label>
+          <label>Природный класс<select id="area-natural-class"><option value="">Из лесоустройства</option><option value="1">I</option><option value="2">II</option><option value="3">III</option><option value="4">IV</option><option value="5">V</option></select></label>
+          <div id="outline-tools" hidden>
+            <button type="button" id="draw-outline">Нарисовать контур</button>
+            <label><input type="checkbox" id="refine-outline"> Уточнить границы по снимку</label>
+          </div>
         </div>
         <label class="date-field">Дата оценки<input id="date" type="date" min="1979-02-01"></label>
         <p class="input-hint" id="mode-note">Погода из Open-Meteo.</p>

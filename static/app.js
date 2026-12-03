@@ -18,6 +18,8 @@ const result = byId("result");
 const map = new AssessmentMap(byId("map"), chooseOnMap);
 let mode = "point";
 let firstCorner = null;
+let lastArea = null;
+let lastPoint = null;
 let revision = 0;
 const pointIds = ["lat", "lon"];
 const areaIds = ["south", "west", "north", "east"];
@@ -45,10 +47,16 @@ function updateModeNote() {
 }
 
 function resetResult() {
+  lastArea = null;
+  lastPoint = null;
   revision += 1;
   byId("calculate").disabled = false;
   map.features = [];
   map.refinements = [];
+  map.samples = [];
+  map.forestZones = [];
+  map.hazardZones = [];
+  byId("map-readout").textContent = "";
   result.replaceChildren();
 }
 
@@ -57,6 +65,10 @@ function setMode(next) {
   resetResult();
   firstCorner = null;
   map.selection = null;
+  map.outline = [];
+  map.drawing = false;
+  byId("draw-outline").textContent = "Нарисовать контур";
+  byId("pan-mode").setAttribute("aria-pressed", false);
   map.point = null;
   const isPoint = next === "point";
   map.areaMode = !isPoint;
@@ -70,10 +82,17 @@ function setMode(next) {
     byId(id).hidden = !active;
     byId(id).querySelectorAll("input,select").forEach((input) => { input.disabled = !active; });
   }
+  updateOutlineTools();
   map.draw();
 }
 
 function chooseOnMap([lat, lon]) {
+  const sample = sampleAt(lat, lon);
+  if (sample) {
+    showEstimate(sample, sample.refined ? "Дополнительная проба" : "Погодная проба", map.datasetDemo);
+    return;
+  }
+  if (byId("pan-mode").getAttribute("aria-pressed") === "true") return;
   if (mode === "point") {
     pointIds.forEach((id, index) => { byId(id).value = [lat, lon][index].toFixed(6); });
     map.showPoint(number("lat"), number("lon"));
@@ -97,22 +116,66 @@ function chooseOnMap([lat, lon]) {
   }
   const bounds = [Math.min(lat, firstCorner[0]), Math.min(lon, firstCorner[1]),
                   Math.max(lat, firstCorner[0]), Math.max(lon, firstCorner[1])];
-  areaIds.forEach((id, index) => { byId(id).value = bounds[index].toFixed(6); });
-  map.point = null;
-  firstCorner = null;
-  map.selection = bounds;
-  byId("map-hint").textContent = "Нажмите «Рассчитать», чтобы окрасить ячейки.";
-  map.draw();
+  map.onRectangle(bounds);
 }
 
 map.onRectangle = (bounds) => {
+  resetResult();
   firstCorner = null;
   map.point = null;
-  map.features = [];
-  map.refinements = [];
-  areaIds.forEach((id, index) => { byId(id).value = bounds[index].toFixed(6); });
-  byId("map-hint").textContent = "Область выбрана. Нажмите «Рассчитать».";
+  map.outline = [];
+  map.selection = bounds;
+  areaIds.forEach((id, index) => { byId(id).value = bounds[index]; });
+  byId("map-hint").textContent = "Область выбрана. Нажмите «Рассчитать» или нарисуйте контур леса.";
   map.draw();
+};
+
+function updateOutlineTools() {
+  byId("outline-tools").hidden = mode !== "area" || value("forest-mode") !== "manual";
+}
+
+function contains(ring, lat, lon) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [x, y] = ring[i];
+    const [previousX, previousY] = ring[j];
+    if ((y > lat) !== (previousY > lat) &&
+        lon < x + (previousX - x) * (lat - y) / (previousY - y)) inside = !inside;
+  }
+  return inside;
+}
+
+function sampleAt(lat, lon) {
+  if (!map.samples.length) return null;
+  const [x, y] = map.project(lat, lon);
+  let nearest = null;
+  let best = 12;
+  for (const sample of map.samples) {
+    const [sx, sy] = map.project(sample.lat, sample.lon);
+    const distance = Math.hypot(sx - x, sy - y);
+    if (distance < best) { nearest = sample; best = distance; }
+  }
+  if (nearest) return nearest;
+  const zone = map.forestZones.findIndex(({coordinates: [outer, ...holes]}) =>
+    contains(outer, lat, lon) && !holes.some((ring) => contains(ring, lat, lon)));
+  if (zone < 0) return null;
+  best = Infinity;
+  for (const sample of map.samples) {
+    if (sample.component !== zone + 1) continue;
+    const [sx, sy] = map.project(sample.lat, sample.lon);
+    const distance = Math.hypot(sx - x, sy - y);
+    if (distance < best) { nearest = sample; best = distance; }
+  }
+  return nearest;
+}
+
+map.onHover = ([lat, lon]) => {
+  const sample = sampleAt(lat, lon);
+  const weather = sample?.weather;
+  const mark = weather?.class ? roman[weather.class] : weather ? `от ${roman[weather.minimum_class]}` : "нет данных";
+  byId("map-readout").textContent = sample
+    ? `Ближайшая проба · ${sample.lat.toFixed(5)}, ${sample.lon.toFixed(5)} · ${sample.forest.type || sample.land_cover.label} · класс ${mark}`
+    : `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
 };
 
 function colorFor(properties) {
@@ -173,6 +236,26 @@ function showEstimate(data, title, demo) {
     }
   }
   details(result, entries);
+  if (weather?.steps) {
+    const breakdown = element("details", "", result, "breakdown");
+    element("summary", "Пошаговый расчёт погодного класса", breakdown);
+    element("p", "Точка росы: γ = ln(RH/100) + 17,625 × T/(243,04 + T), Td = 243,04 × γ/(17,625 − γ). Если точка росы задана, используется её значение.", breakdown);
+    const table = element("table", "", breakdown);
+    const header = element("tr", "", element("thead", "", table));
+    for (const label of ["Дата", "Влажность", "Осадки", "Вклад в показатель"]) element("th", label, header);
+    const rows = element("tbody", "", table);
+    for (const day of weather.steps) {
+      const row = element("tr", "", rows);
+      const reset = day.date === weather.rain_reset_date ? " · начало периода" : "";
+      for (const item of [day.date + reset, day.humidity_pct == null ? "—" : `${day.humidity_pct}%`,
+           `${day.precipitation_mm} мм`,
+           `max(0, ${day.temperature_c}) × max(0, ${day.temperature_c} − (${day.dew_point_c})) ≈ ${day.contribution}`]) {
+        element("td", item, row);
+      }
+    }
+    const label = weather.class ? roman[weather.class] : `от ${roman[weather.minimum_class]}`;
+    element("p", `Сумма вкладов ≈ ${weather.index}. Класс ${label}. Верхние границы I–IV: 300, 1000, 4000, 10000. Выше 10000 — V.`, breakdown);
+  }
   if (data.weather_error) element("p", data.weather_error, result, "status");
   if (weather && !weather.history_complete) {
     element("p", `За ${weather.days_used} дней не найден день с осадками более 3 мм.`, result, "status");
@@ -207,7 +290,19 @@ assessment.addEventListener("submit", async (event) => {
     map.showPoint(body.lat, body.lon);
   } else {
     areaIds.forEach((id) => { body[id] = number(id); });
-    body.cell_km = number("cell-km");
+    body.forest_mode = value("forest-mode");
+    body.forest_type = value("area-forest-type").trim() || null;
+    body.natural_class = Number(value("area-natural-class")) || null;
+    body.detail_m = number("detail-m");
+    body.sample_count = number("sample-count");
+    body.refinement_km = number("refinement-km");
+    if (body.forest_mode === "manual") {
+      const vertices = map.outline.map(([lat, lon]) => [lon, lat]);
+      body.outline = vertices.filter((point, index) => index === 0 ||
+        point.some((coordinate, axis) => coordinate !== vertices[index - 1][axis]));
+      body.refine_outline = byId("refine-outline").checked;
+      stopDrawing();
+    }
     map.draw();
   }
   byId("calculate").disabled = true;
@@ -216,25 +311,11 @@ assessment.addEventListener("submit", async (event) => {
     const data = await post(`/api/${submittedMode}`, body);
     if (revision !== submittedRevision) return;
     if (submittedMode === "point") {
+      lastPoint = data;
       showEstimate(data, "Результат по точке", data.demo);
     } else {
-      map.features = data.features;
-      map.refinements = data.refinements;
-      map.datasetDemo = data.demo;
-      map.showArea(areaIds.map((id) => body[id]));
-      byId("map-hint").textContent = "Нажмите ячейку, чтобы увидеть расчёт. Для нового участка нажмите «Прямоугольник».";
-      result.replaceChildren();
-      element("h3", `Результат по области${data.demo ? " · демо" : ""}`, result);
-      const meta = data.meta;
-      details(result, [["Сетка", `${meta.columns} × ${meta.rows}`],
-        ["Размер ячейки", `${meta.cell_width_km} × ${meta.cell_height_km} км`],
-        ["Узлов погоды", meta.weather_nodes], ["Проб на ячейку", meta.land_samples_per_cell],
-        ["Дополнительных проб", meta.refinement_points],
-        ["Максимальный погодный класс в лесу", roman[data.forest_weather_class] || "Не определён"]]);
-      const unavailable = data.features.filter((feature) => !feature.properties.weather);
-      if (unavailable.length) {
-        element("p", `Без погодных данных: ${unavailable.length} из ${data.features.length}. ${unavailable[0].properties.weather_error}`, result, "status");
-      }
+      showAreaResult(data, areaIds.map((id) => body[id]));
+
     }
   } catch (error) {
     if (revision === submittedRevision) {
@@ -245,6 +326,198 @@ assessment.addEventListener("submit", async (event) => {
     if (revision === submittedRevision) byId("calculate").disabled = false;
   }
 });
+
+function showAreaResult(data, bounds) {
+  map.samples = data.samples;
+  map.forestZones = data.forest_zones;
+  map.hazardZones = data.hazard_zones;
+  map.datasetDemo = data.demo;
+  map.showArea(bounds);
+  byId("map-hint").textContent = "Зелёный контур — лес. Красный — оценённая зона IV–V. Нажмите на лес или пробу для расчёта.";
+  result.replaceChildren();
+  element("h3", `Результат по лесным участкам${data.demo ? " · демо" : ""}`, result);
+  const meta = data.meta;
+  details(result, [["Лесных контуров", data.forest_zones.length],
+    ["Фактический шаг контура", `${meta.detail_m} м`],
+    ["Погодных проб", meta.weather_nodes], ["Дополнительных проб", meta.refinement_points],
+    ["Максимальный установленный погодный класс", roman[data.forest_weather_class] || "Не определён"]]);
+  if (meta.unknown_pixels) element("p", `Нет данных покрытия для ${meta.unknown_pixels} ячеек.`, result, "status");
+  if (!data.forest_zones.length) element("p", "В выбранной области лесные контуры не найдены.", result, "status");
+  const unavailable = data.samples.filter((sample) => !sample.weather);
+  if (unavailable.length) element("p", `Без погоды: ${unavailable.length} из ${data.samples.length}. ${unavailable[0].weather_error}`, result, "status");
+  if (data.hazard_zones.length) element("p", "Граница опасной зоны оценена по ближайшим погодным пробам внутри леса.", result);
+  lastArea = data;
+}
+
+function stopDrawing() {
+  map.drawing = false;
+  byId("draw-outline").textContent = "Нарисовать контур";
+  map.draw();
+}
+
+byId("forest-mode").onchange = () => {
+  stopDrawing();
+  resetResult();
+  if (value("forest-mode") === "auto") map.outline = [];
+  updateOutlineTools();
+  map.draw();
+};
+
+byId("draw-outline").onclick = () => {
+  if (map.drawing) {
+    stopDrawing();
+    byId("map-hint").textContent = "Контур завершён. Нажмите «Рассчитать».";
+    return;
+  }
+  resetResult();
+  map.outline = [];
+  map.drawing = true;
+  byId("draw-outline").textContent = "Завершить контур";
+  byId("map-hint").textContent = "Обведите границу внутри прямоугольника. Можно ставить вершины кликами.";
+  map.draw();
+};
+
+byId("pan-mode").onclick = () => {
+  stopDrawing();
+  const button = byId("pan-mode");
+  const active = button.getAttribute("aria-pressed") !== "true";
+  button.setAttribute("aria-pressed", active);
+  map.areaMode = mode === "area" && !active;
+};
+
+byId("open-map").onclick = () => {
+  try {
+    sessionStorage.setItem("forest-map-view", JSON.stringify({
+      mode, center: map.center, zoom: map.zoom, selection: map.selection, outline: map.outline,
+      point: map.point, pointResult: lastPoint, data: lastArea, demo: byId("demo").checked, layer: value("layer"),
+      inputs: Object.fromEntries([...assessment.querySelectorAll("input[id],select[id]")]
+        .map((input) => [input.id, input.type === "checkbox" ? input.checked : input.value])),
+    }));
+    window.open("/?map=1", "_blank");
+  } catch {
+    byId("map-hint").textContent = "Не удалось сохранить состояние карты для новой вкладки.";
+  }
+};
+
+byId("export-map").onclick = () => {
+  const scale = 3;
+  map.draw(scale);
+  const output = document.createElement("canvas");
+  output.width = map.canvas.width;
+  output.height = map.canvas.height;
+  const ctx = output.getContext("2d");
+  ctx.fillStyle = "#dfe9df";
+  ctx.fillRect(0, 0, output.width, output.height);
+  ctx.scale(scale, scale);
+  let tileCount = 0;
+  for (const tile of map.tileCache.values()) {
+    if (!tile.complete || !tile.naturalWidth || tile.hidden) continue;
+    ctx.drawImage(tile, parseFloat(tile.style.left), parseFloat(tile.style.top), 256, 256);
+    tileCount++;
+  }
+  ctx.drawImage(map.canvas, 0, 0, map.element.clientWidth, map.element.clientHeight);
+  ctx.font = "12px system-ui";
+  const credit = "© OpenStreetMap contributors · ESA WorldCover 2021";
+  const width = ctx.measureText(credit).width + 16;
+  const height = map.element.clientHeight;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, height - 23, width, 23);
+  ctx.fillStyle = "#152e22";
+  ctx.fillText(credit, 8, height - 7);
+  map.draw();
+  output.toBlob((blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "forest-map.png";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    if (!tileCount) byId("map-hint").textContent = "PNG сохранён с контурами и сеткой. Подложка не была загружена.";
+  });
+};
+
+let searchTimer;
+let searchRequest;
+async function searchPlaces() {
+  searchRequest?.abort();
+  const output = byId("place-results");
+  output.replaceChildren();
+  const query = value("place-query").trim();
+  if (query.length < 3) return;
+  const request = new AbortController();
+  searchRequest = request;
+  try {
+    const response = await fetch(`/api/places?q=${encodeURIComponent(query)}`, {signal: request.signal});
+    if (!response.ok) throw new Error("Поиск сейчас недоступен.");
+    const places = await response.json();
+    if (request.signal.aborted) return;
+    if (!places.length) element("span", "Ничего не найдено.", output);
+    for (const place of places) {
+      const props = place.properties;
+      const title = [...new Set([props.name || props.street, props.city, props.state].filter(Boolean))].join(" · ");
+      if (!title) continue;
+      const option = element("button", title, output);
+      option.type = "button";
+      option.onclick = () => {
+        byId("place-query").value = props.name || title;
+        output.replaceChildren();
+        const [lon, lat] = place.geometry.coordinates;
+        const [west, north, east, south] = props.extent || [];
+        if (north > south && east > west) {
+          const bounds = [south, west, north, east];
+          if (mode === "area") map.onRectangle(bounds);
+          map.showArea(bounds, true);
+          if (mode !== "area") map.selection = null;
+        } else {
+          map.zoom = 14;
+          map.center = map.project(lat, lon);
+          map.draw();
+        }
+      };
+    }
+  } catch (error) {
+    if (!request.signal.aborted) element("span", error.message, output);
+  }
+}
+
+byId("place-search").onsubmit = (event) => {
+  event.preventDefault();
+  clearTimeout(searchTimer);
+  searchPlaces();
+};
+byId("place-query").oninput = () => {
+  clearTimeout(searchTimer);
+  searchRequest?.abort();
+  byId("place-results").replaceChildren();
+  searchTimer = setTimeout(searchPlaces, 650);
+};
+
+if (new URLSearchParams(location.search).has("map")) {
+  document.body.classList.add("map-view");
+  byId("open-map").hidden = true;
+  const saved = JSON.parse(sessionStorage.getItem("forest-map-view") || "null");
+  if (saved) {
+    byId("demo").checked = saved.demo;
+    setMode(saved.mode);
+    for (const [id, inputValue] of Object.entries(saved.inputs)) {
+      if (typeof inputValue === "boolean") byId(id).checked = inputValue;
+      else byId(id).value = inputValue;
+    }
+    updateOutlineTools();
+    byId("layer").value = saved.layer;
+    map.outline = saved.outline;
+    if (saved.data) showAreaResult(saved.data, saved.selection);
+    if (saved.pointResult) {
+      lastPoint = saved.pointResult;
+      showEstimate(lastPoint, "Результат по точке", lastPoint.demo);
+    }
+    map.zoom = saved.zoom;
+    map.center = saved.center;
+    map.selection = saved.selection;
+    map.point = saved.point;
+  }
+}
 
 byId("point-mode").onclick = () => setMode("point");
 byId("area-mode").onclick = () => setMode("area");

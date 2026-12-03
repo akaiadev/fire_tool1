@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from math import ceil, cos, radians
+from typing import Literal
 from pathlib import Path
 import asyncio
 import os
@@ -8,12 +9,14 @@ import random
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, model_validator
 
 from calculations import HeatInput, Input, WeatherDay, thermal_flux, weather_index
+from forest_zones import (assessed_hazard, forest_grid, initial_samples, neighbourhood,
+                          polygons, refinement_samples, rasterize)
 from providers import Inventory, ProviderError, WeatherProvider, land_cover, land_details
 
 ROOT = Path(__file__).resolve().parent
@@ -55,6 +58,14 @@ class Area(Options):
     west: float = Field(ge=-180, lt=180)
     east: float = Field(gt=-180, le=180)
     cell_km: float = Field(default=15, ge=1, le=100)
+    forest_type: str | None = Field(default=None, min_length=1, max_length=120)
+    natural_class: int | None = Field(default=None, ge=1, le=5)
+    forest_mode: Literal["auto", "manual"] | None = None
+    outline: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=500)
+    refine_outline: bool = False
+    detail_m: int = Field(default=100, ge=10, le=5000)
+    sample_count: int = Field(default=16, ge=1, le=24)
+    refinement_km: float = Field(default=10, ge=0.1, le=50)
 
     @model_validator(mode="after")
     def check_bounds(self):
@@ -62,6 +73,18 @@ class Area(Options):
             raise ValueError("Укажите прямоугольник с запада на восток и с юга на север")
         if self.north - self.south > 8 or self.east - self.west > 16:
             raise ValueError("Максимальный размер области: 8° по широте и 16° по долготе")
+        if self.forest_mode == "manual" and not self.outline:
+            raise ValueError("Нарисуйте контур леса")
+        if self.outline:
+            if len(set(self.outline)) < 3 or any(
+                not (self.west <= lon <= self.east and self.south <= lat <= self.north)
+                for lon, lat in self.outline
+            ):
+                raise ValueError("Контур должен содержать три разные вершины внутри прямоугольника")
+            ring = self.outline + [self.outline[0]]
+            area = sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(ring, ring[1:]))
+            if abs(area) < 1e-12:
+                raise ValueError("Нарисуйте контур с ненулевой площадью")
         return self
 
 
@@ -136,6 +159,8 @@ async def point(body: Point, request: Request):
 @app.post("/api/area")
 async def area(body: Area, request: Request):
     state = request.app.state
+    if body.forest_mode:
+        return await forest_area(body, state)
     mid_lat = (body.south + body.north) / 2
     height_km = (body.north - body.south) * 111.195
     width_km = (body.east - body.west) * 111.195 * cos(radians(mid_lat))
@@ -198,7 +223,7 @@ async def area(body: Area, request: Request):
                 "land_cover": cover,
                 "land_samples": samples,
                 "tree_fraction_sampled": round(valid.count(10) / len(valid), 2) if valid else None,
-                "forest": forest_details(state.inventory, lat, lon, demo=body.demo),
+                "forest": forest_details(state.inventory, lat, lon, body.forest_type, body.natural_class, body.demo),
                 "weather": weather, "weather_error": weather_error,
                 "weather_node": {"lat": nodes[node_key][0], "lon": nodes[node_key][1]},
             },
@@ -250,3 +275,81 @@ async def area(body: Area, request: Request):
                  "refinement_points": len(refinement_points),
                  "land_samples_per_cell": 5},
     }
+
+@app.get("/api/places")
+async def places(q: str = Query(min_length=3, max_length=120)):
+    url = os.getenv("PHOTON_URL", "https://photon.komoot.io/api/")
+    try:
+        async with httpx.AsyncClient(timeout=6) as client:
+            response = await client.get(url, params={"q": q.strip(), "limit": 7,
+                                                     "countrycode": "RU", "lang": "ru"})
+            response.raise_for_status()
+            return response.json()["features"]
+    except (httpx.HTTPError, ValueError, KeyError) as error:
+        raise HTTPException(502, "Поиск объектов сейчас недоступен.") from error
+
+
+async def forest_area(body, state):
+    bounds = body.south, body.west, body.north, body.east
+    outline = None
+    if body.forest_mode == "manual":
+        outline = {"type": "Polygon", "coordinates": [body.outline + [body.outline[0]]]}
+    mask, transform, step, missing = await asyncio.to_thread(
+        forest_grid, bounds, body.detail_m, body.demo, outline, body.refine_outline)
+    if outline and not body.refine_outline and not mask.any():
+        raise HTTPException(422, "Контур меньше ячейки анализа. Уменьшите шаг контура.")
+    contours = ([outline] if outline and not body.refine_outline else polygons(mask, transform))
+    components = rasterize(((geometry, index) for index, geometry in enumerate(contours, 1)),
+                           out_shape=mask.shape, transform=transform, dtype="int32") if contours else mask
+    rng = random.Random(str(bounds))
+    samples = initial_samples(components, body.sample_count, rng)
+    assessed = {}
+    manual = outline and not body.refine_outline
+    lat_scale = 111195
+    pixel_height = abs(transform.e) * lat_scale
+    pixel_width = transform.a * lat_scale * cos(radians((body.south + body.north) / 2))
+
+    async def evaluate(pixel, refined=False):
+        row, col = pixel
+        lon, lat = transform * (col + .5, row + .5)
+        weather, error = await get_weather(state.weather, lat, lon, body)
+        assessed[pixel] = {
+            "lat": lat, "lon": lon, "refined": refined, "component": int(components[pixel]),
+            "land_cover": ({"code": 10, "label": "Лес по ручному контуру", "source": "manual"}
+                           if manual else land_details(10, body.demo)),
+            "forest": forest_details(state.inventory, lat, lon, body.forest_type,
+                                     body.natural_class, body.demo),
+            "weather": weather, "weather_error": error,
+        }
+
+    def danger(pixel):
+        weather = assessed[pixel]["weather"] or {}
+        return (weather.get("class") or weather.get("minimum_class") or 0) >= 4
+
+    await asyncio.gather(*(evaluate(pixel) for pixel in samples))
+    neighbourhoods = []
+    extra = set()
+    for pixel in (pixel for pixel in samples if danger(pixel)):
+        if any(near[pixel] for near in neighbourhoods):
+            continue
+        near = neighbourhood(pixel, components == components[pixel],
+                             body.refinement_km * 1000, pixel_height, pixel_width)
+        neighbourhoods.append(near)
+        extra.update(refinement_samples(near, pixel, 8, rng))
+        if len(neighbourhoods) >= 3:
+            break
+    extra.difference_update(assessed)
+    await asyncio.gather(*(evaluate(pixel, True) for pixel in sorted(extra)))
+    risk = mask.copy()
+    risk[:] = False
+    for near in neighbourhoods:
+        evaluated = [(pixel, danger(pixel)) for pixel in sorted(assessed) if near[pixel]]
+        risk |= assessed_hazard(near, evaluated, pixel_height, pixel_width)
+    classes = [item["weather"]["class"] for item in assessed.values()
+               if item["weather"] and item["weather"]["class"] is not None]
+    return {"type": "FeatureCollection", "features": [], "demo": body.demo,
+            "forest_zones": contours, "hazard_zones": polygons(risk, transform),
+            "samples": [assessed[pixel] for pixel in sorted(assessed)],
+            "forest_weather_class": max(classes, default=None),
+            "meta": {"detail_m": round(step), "unknown_pixels": missing,
+                     "refinement_points": len(extra), "weather_nodes": len(samples)}}

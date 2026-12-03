@@ -60,3 +60,18 @@ dd { margin: 0; font-weight: 600; }
   main { grid-template-columns: 1fr; }
   #map { height: min(52vh, 540px); min-height: 290px; }
 }
+.map-tools { padding-top: 0; }
+.place-results { display: grid; width: 100%; gap: 5px; }
+.place-results:empty { display: none; }
+.place-results button { text-align: left; }
+#place-query { flex: 1; min-width: 13rem; padding: .5rem; border: 1px solid var(--line); border-radius: 6px; }
+#map-readout { min-height: 1.2em; }
+#outline-tools { grid-column: 1 / -1; }
+#outline-tools label { display: flex; align-items: center; margin-top: .5rem; }
+.breakdown { margin-top: 1rem; overflow-x: auto; font-size: .82rem; }
+.breakdown summary { cursor: pointer; font-weight: 600; }
+.breakdown table { border-collapse: collapse; width: 100%; }
+.breakdown th, .breakdown td { padding: .4rem; border-bottom: 1px solid var(--line); text-align: left; }
+.map-view main { grid-template-columns: minmax(0, 1fr); }
+.map-view #map { height: min(72vh, 1050px); }
+.map-view .panel { width: 100%; }

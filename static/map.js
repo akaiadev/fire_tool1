@@ -19,20 +19,37 @@ class AssessmentMap {
     this.color = () => "#aaa";
     this.drag = null;
     this.areaMode = false;
+    this.forestZones = [];
+    this.hazardZones = [];
+    this.outline = [];
+    this.samples = [];
+    this.drawing = false;
     this.onRectangle = null;
     new ResizeObserver(() => this.draw()).observe(element);
     element.addEventListener("pointerdown", (event) => {
       if (event.target.closest("button,a") || !event.isPrimary || event.button !== 0) return;
       this.drag = {x: event.clientX, y: event.clientY, center: this.center, moved: false};
+      if (this.drawing && !this.outline.length) this.outline.push(this.position(event));
       element.setPointerCapture(event.pointerId);
     });
     element.addEventListener("pointermove", (event) => {
-      if (!this.drag || !event.isPrimary) return;
+      if (!event.isPrimary) return;
+      if (!this.drag) {
+        this.onHover?.(this.position(event));
+        return;
+      }
       const dx = event.clientX - this.drag.x;
       const dy = event.clientY - this.drag.y;
       if (Math.hypot(dx, dy) > 5) this.drag.moved = true;
       if (this.drag.moved) {
-        if (this.areaMode) {
+        if (this.drawing) {
+          const last = this.drag.lastPoint || [this.drag.x, this.drag.y];
+          if (Math.hypot(event.clientX - last[0], event.clientY - last[1]) >= 5
+              && this.outline.length < 499) {
+            this.outline.push(this.position(event));
+            this.drag.lastPoint = [event.clientX, event.clientY];
+          }
+        } else if (this.areaMode) {
           const rect = element.getBoundingClientRect();
           const start = this.unproject(this.drag.center[0] + this.drag.x - rect.left - element.clientWidth / 2,
                                        this.drag.center[1] + this.drag.y - rect.top - element.clientHeight / 2);
@@ -48,6 +65,11 @@ class AssessmentMap {
       if (!this.drag || !event.isPrimary) return;
       const moved = this.drag.moved;
       this.drag = null;
+      if (this.drawing) {
+        if (this.outline.length < 500) this.outline.push(this.position(event));
+        this.draw();
+        return;
+      }
       if (moved) {
         if (this.areaMode && this.selection && this.onRectangle) this.onRectangle(this.selection);
         return;
@@ -63,8 +85,14 @@ class AssessmentMap {
       this.lastScroll = performance.now();
       this.changeZoom(event.deltaY < 0 ? 1 : -1);
     }, {passive: false});
-    element.querySelector("#zoom-plus").onclick = () => this.changeZoom(1);
-    element.querySelector("#zoom-minus").onclick = () => this.changeZoom(-1);
+    element.parentElement.querySelector("#zoom-plus").onclick = () => this.changeZoom(1);
+    element.parentElement.querySelector("#zoom-minus").onclick = () => this.changeZoom(-1);
+  }
+
+  position(event) {
+    const rect = this.element.getBoundingClientRect();
+    return this.unproject(this.center[0] + event.clientX - rect.left - this.element.clientWidth / 2,
+                          this.center[1] + event.clientY - rect.top - this.element.clientHeight / 2);
   }
 
   get scale() { return TILE_SIZE * 2 ** this.zoom; }
@@ -100,9 +128,10 @@ class AssessmentMap {
     this.draw();
   }
 
-  showArea(bounds) {
+  showArea(bounds, fit = false) {
     const [south, west, north, east] = bounds;
     this.selection = bounds;
+    if (fit) this.zoom = 17;
     this.point = null;
     while (this.zoom > 2) {
       const first = this.project(north, west);
@@ -127,6 +156,7 @@ class AssessmentMap {
         if (!this.tileCache.has(key)) {
           const image = new Image(TILE_SIZE, TILE_SIZE);
           image.alt = "";
+          image.crossOrigin = "anonymous";
           image.onerror = () => { image.hidden = true; };
           image.src = `https://tile.openstreetmap.org/${key}.png`;
           this.tiles.append(image);
@@ -144,11 +174,11 @@ class AssessmentMap {
     }
   }
 
-  draw() {
+  draw(exportScale) {
     const width = this.element.clientWidth;
     const height = this.element.clientHeight;
     if (!width || !height) return;
-    const density = Math.min(2, devicePixelRatio);
+    const density = exportScale || Math.min(2, devicePixelRatio);
     const left = this.center[0] - width / 2;
     const top = this.center[1] - height / 2;
     this.drawTiles(left, top, width, height);
@@ -189,6 +219,34 @@ class AssessmentMap {
     for (const feature of this.features) {
       const [sw, , ne] = feature.geometry.coordinates[0];
       rectangle(sw[1], sw[0], ne[1], ne[0], this.color(feature.properties) + "b8", "#fff8");
+    }
+    const drawPolygon = (rings, fill, stroke) => {
+      ctx.beginPath();
+      for (const ring of rings) {
+        ring.forEach(([lon, lat], index) => {
+          const point = screen(lat, lon);
+          if (index) ctx.lineTo(...point);
+          else ctx.moveTo(...point);
+        });
+        ctx.closePath();
+      }
+      ctx.fillStyle = fill;
+      ctx.fill("evenodd");
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    };
+    for (const zone of this.forestZones) drawPolygon(zone.coordinates, "#24964d35", "#176238");
+    for (const zone of this.hazardZones) drawPolygon(zone.coordinates, "#e23f4650", "#a52020");
+    if (this.outline.length) {
+      drawPolygon([this.outline.map(([lat, lon]) => [lon, lat])], "#3775ba25", "#275991");
+    }
+    for (const sample of this.samples) {
+      const [x, y] = screen(sample.lat, sample.lon);
+      ctx.beginPath(); ctx.arc(x, y, sample.refined ? 3 : 5, 0, Math.PI * 2);
+      ctx.fillStyle = this.color(sample);
+      ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
     }
     for (const point of this.refinements) {
       const [x, y] = screen(point.lat, point.lon);

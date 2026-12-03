@@ -30,6 +30,7 @@ def weather_index(days: list[WeatherDay], source: str) -> dict:
     index = 0.0
     rain_date = None
     latest_dew_point = None
+    steps = []
     for day in days:
         dew_point = day.dew_point_c
         if dew_point is None:
@@ -37,14 +38,19 @@ def weather_index(days: list[WeatherDay], source: str) -> dict:
             dew_point = 243.04 * gamma / (17.625 - gamma)
         if latest_dew_point is None:
             latest_dew_point = dew_point
-        index += max(0, day.temperature_c) * max(0, day.temperature_c - dew_point)
+        contribution = max(0, day.temperature_c) * max(0, day.temperature_c - dew_point)
+        index += contribution
+        steps.append({"date": day.date, "temperature_c": day.temperature_c,
+                      "humidity_pct": day.humidity_pct, "dew_point_c": round(dew_point, 4),
+                      "precipitation_mm": day.precipitation_mm,
+                      "contribution": round(contribution, 4)})
         if day.precipitation_mm > 3:
             rain_date = day.date
             break
     # Without a reset the observed sum is only a lower bound. Class V has no upper limit.
     lower_class = bisect_left((300, 1000, 4000, 10000), index) + 1
     return {
-        "source": source, "date": days[0].date, "index": round(index, 4),
+        "steps": steps[::-1], "source": source, "date": days[0].date, "index": round(index, 4),
         "class": lower_class if rain_date or lower_class == 5 else None,
         "minimum_class": lower_class, "history_complete": rain_date is not None,
         "rain_reset_date": rain_date, "days_used": (days[0].date - day.date).days + 1,

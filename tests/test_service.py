@@ -1,6 +1,13 @@
 import asyncio
 from datetime import UTC, date, datetime, timedelta, timezone
 import unittest
+from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+import rasterio
+from rasterio.transform import from_bounds
 
 import httpx
 
@@ -20,6 +27,9 @@ class CalculationsTest(unittest.TestCase):
         self.assertEqual(estimate["index"], 600)
         self.assertEqual(estimate["class"], 2)
         self.assertEqual(estimate["days_used"], 2)
+        self.assertEqual([step["date"] for step in estimate["steps"]],
+                         [date(2021, 6, 24), date(2021, 6, 25)])
+        self.assertEqual(sum(step["contribution"] for step in estimate["steps"]), 600)
         incomplete = weather_index(days[:1], "test")
         self.assertIsNone(incomplete["class"])
         self.assertEqual(incomplete["minimum_class"], 1)
@@ -58,6 +68,49 @@ class ApiTest(unittest.IsolatedAsyncioTestCase):
                 home = await client.get("/")
                 self.assertIn("Лесная пожарная опасность", home.text)
                 self.assertEqual((await client.get("/static/map.js")).status_code, 200)
+
+    async def test_forest_contours_and_hazard_refinement(self):
+        bounds = (55.0, 37.0, 55.02, 37.03)
+        south, west, north, east = bounds
+        cover = np.full((30, 30), 10, dtype="uint8")
+        cover[:, 12:18] = 30
+        outline = [[west, south], [east, south], [east, north], [west, north]]
+        outcome = {"class": 4, "minimum_class": 4}
+        body = dict(zip(("south", "west", "north", "east"), bounds),
+                    forest_mode="auto", forest_type="Сосняк", sample_count=4,
+                    detail_m=80, refinement_km=.6)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / tile_name(south, west)
+            with rasterio.open(path, "w", driver="GTiff", height=30, width=30,
+                               count=1, dtype="uint8", crs="EPSG:4326",
+                               transform=from_bounds(west, south, east, north, 30, 30)) as dataset:
+                dataset.write(cover, 1)
+            with patch.dict("os.environ", {"WORLDCOVER_DIR": directory}), \
+                    patch("main.get_weather", return_value=(outcome, None)):
+                async with app.router.lifespan_context(app):
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                                 base_url="http://test") as client:
+                        auto = await client.post("/api/area", json=body)
+                        self.assertEqual(auto.status_code, 200, auto.text)
+                        data = auto.json()
+                        self.assertEqual(len(data["forest_zones"]), 2)
+                        self.assertEqual(data["meta"]["unknown_pixels"], 0)
+                        self.assertEqual(data["forest_weather_class"], 4)
+                        self.assertGreater(data["meta"]["refinement_points"], 0)
+                        self.assertTrue(data["hazard_zones"])
+                        for sample in data["samples"]:
+                            self.assertEqual(sample["forest"]["type"], "Сосняк")
+                            self.assertFalse(37.012 <= sample["lon"] <= 37.018)
+                        for zone in data["hazard_zones"]:
+                            ring = zone["coordinates"][0]
+                            self.assertFalse(min(x for x, _ in ring) < 37.015 <
+                                             max(x for x, _ in ring))
+                        for refine, expected in ((False, 1), (True, 2)):
+                            manual = await client.post("/api/area", json={
+                                **body, "forest_mode": "manual", "outline": outline,
+                                "refine_outline": refine})
+                            self.assertEqual(manual.status_code, 200, manual.text)
+                            self.assertEqual(len(manual.json()["forest_zones"]), expected)
 
     async def test_open_meteo_archive_schema_and_coalescing(self):
         calls = []
