@@ -341,8 +341,18 @@ function showAreaResult(data, bounds) {
     ["Фактический шаг контура", `${meta.detail_m} м`],
     ["Погодных проб", meta.weather_nodes], ["Дополнительных проб", meta.refinement_points],
     ["Максимальный установленный погодный класс", roman[data.forest_weather_class] || "Не определён"]]);
-  if (meta.unknown_pixels) element("p", `Нет данных покрытия для ${meta.unknown_pixels} ячеек.`, result, "status");
-  if (!data.forest_zones.length) element("p", "В выбранной области лесные контуры не найдены.", result, "status");
+  if (meta.unread_tiles?.length) {
+    element("p", `Не удалось прочитать тайлы ESA WorldCover: ${meta.unread_tiles.join(", ")}. Попробуйте повторить расчёт.`, result, "status");
+  }
+  if (meta.unknown_pixels) {
+    element("p", `Нет покрытия для ${meta.unknown_pixels} из ${meta.selected_pixels} ячеек.`, result, "status");
+  }
+  if (!data.forest_zones.length) {
+    const message = meta.unknown_pixels
+      ? "Из-за пропусков в данных нельзя заключить, что леса в области нет."
+      : "В прочитанных данных лесные контуры не найдены.";
+    element("p", message, result, "status");
+  }
   const unavailable = data.samples.filter((sample) => !sample.weather);
   if (unavailable.length) element("p", `Без погоды: ${unavailable.length} из ${data.samples.length}. ${unavailable[0].weather_error}`, result, "status");
   if (data.hazard_zones.length) element("p", "Граница опасной зоны оценена по ближайшим погодным пробам внутри леса.", result);

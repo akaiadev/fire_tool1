@@ -294,7 +294,7 @@ async def forest_area(body, state):
     outline = None
     if body.forest_mode == "manual":
         outline = {"type": "Polygon", "coordinates": [body.outline + [body.outline[0]]]}
-    mask, transform, step, missing = await asyncio.to_thread(
+    mask, transform, step, missing, checked, unread_tiles = await asyncio.to_thread(
         forest_grid, bounds, body.detail_m, body.demo, outline, body.refine_outline)
     if outline and not body.refine_outline and not mask.any():
         raise HTTPException(422, "Контур меньше ячейки анализа. Уменьшите шаг контура.")
@@ -352,4 +352,5 @@ async def forest_area(body, state):
             "samples": [assessed[pixel] for pixel in sorted(assessed)],
             "forest_weather_class": max(classes, default=None),
             "meta": {"detail_m": round(step), "unknown_pixels": missing,
+                     "selected_pixels": checked, "unread_tiles": unread_tiles,
                      "refinement_points": len(extra), "weather_nodes": len(samples)}}

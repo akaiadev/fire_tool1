@@ -1,6 +1,6 @@
 """Delineation on a bounded WorldCover grid and stratified forest sampling."""
 from concurrent.futures import ThreadPoolExecutor
-from math import ceil, cos, floor, radians, sqrt
+from math import ceil, cos, radians, sqrt
 from pathlib import Path
 from random import Random
 import os
@@ -32,7 +32,8 @@ def forest_grid(bounds, detail_m, demo, outline, refine_outline):
     selected = (rasterize([outline], out_shape=shape, transform=transform).astype(bool)
                 if outline else np.ones(shape, dtype=bool))
     if outline and not refine_outline:
-        return selected, transform, step, 0
+        return selected, transform, step, 0, int(selected.sum()), []
+    unread_tiles = []
     if demo:
         cover[:] = [[demo_cover(lat, lon) for lon in lons] for lat in lats]
     else:
@@ -53,18 +54,22 @@ def forest_grid(bounds, detail_m, demo, outline, refine_outline):
             tile_transform = transform * rasterio.Affine.translation(int(cc[0]), int(rr[0]))
             try:
                 with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR',
-                                   GDAL_HTTP_TIMEOUT='8', GDAL_HTTP_MAX_RETRY='0'):
+                                   GDAL_HTTP_TIMEOUT='8', GDAL_HTTP_MAX_RETRY='1',
+                                   GDAL_HTTP_RETRY_DELAY='1'):
                     with rasterio.open(path) as src:
                         with WarpedVRT(src, crs='EPSG:4326', transform=tile_transform,
                                        width=len(cc), height=len(rr), nodata=0) as vrt:
-                            return rr, cc, vrt.read(1)
+                            return rr, cc, vrt.read(1), None
             except (OSError, RuntimeError):
-                return rr, cc, 0
+                return rr, cc, 0, name
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            for rr, cc, values in pool.map(read_tile_grid, windows):
+            for rr, cc, values, unread in pool.map(read_tile_grid, windows):
                 cover[np.ix_(rr, cc)] = values
-    return (cover == 10) & selected, transform, step, int((selected & (cover == 0)).sum())
+                if unread:
+                    unread_tiles.append(unread)
+    missing = int((selected & (cover == 0)).sum())
+    return (cover == 10) & selected, transform, step, missing, int(selected.sum()), unread_tiles
 
 
 def polygons(mask, transform):
