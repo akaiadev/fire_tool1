@@ -68,9 +68,14 @@ dd { margin: 0; font-weight: 600; }
 #map-readout { min-height: 1.2em; }
 #outline-tools { grid-column: 1 / -1; }
 #outline-tools label { display: flex; align-items: center; margin-top: .5rem; }
-.breakdown { margin-top: 1rem; overflow-x: auto; font-size: .82rem; }
-.breakdown summary { cursor: pointer; font-weight: 600; }
-.breakdown table { border-collapse: collapse; width: 100%; }
+.sample-controls { display: grid; gap: .35rem; margin: 1rem 0; }
+.sample-controls label { font-weight: 600; }
+.sample-controls select { width: 100%; min-width: 0; }
+.sample-estimate { padding-top: .8rem; border-top: 1px solid var(--line); }
+.breakdown { margin-top: 1rem; font-size: .85rem; }
+.breakdown summary { cursor: pointer; font-weight: 650; padding: .5rem; background: #e8f3eb; border-radius: .35rem; }
+.breakdown-table { overflow-x: auto; }
+.breakdown table { border-collapse: collapse; width: 100%; overflow-wrap: normal; }
 .breakdown th, .breakdown td { padding: .4rem; border-bottom: 1px solid var(--line); text-align: left; }
 .map-view main { grid-template-columns: minmax(0, 1fr); }
 .map-view #map { height: min(72vh, 1050px); }

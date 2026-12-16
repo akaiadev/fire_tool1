@@ -89,7 +89,7 @@ function setMode(next) {
 function chooseOnMap([lat, lon]) {
   const sample = sampleAt(lat, lon);
   if (sample) {
-    showEstimate(sample, sample.refined ? "Дополнительная проба" : "Погодная проба", map.datasetDemo);
+    showAreaSample(sample, true);
     return;
   }
   if (byId("pan-mode").getAttribute("aria-pressed") === "true") return;
@@ -208,9 +208,9 @@ function updateLegend() {
   map.draw();
 }
 
-function showEstimate(data, title, demo) {
-  result.replaceChildren();
-  element("h3", title + (demo ? " · демо" : ""), result);
+function showEstimate(data, title, demo, target = result) {
+  target.replaceChildren();
+  const heading = element("h3", title + (demo ? " · демо" : ""), target);
   const position = data.center ?? data;
   const entries = [
     ["Координаты", `${position.lat.toFixed(5)}, ${position.lon.toFixed(5)}`],
@@ -235,31 +235,39 @@ function showEstimate(data, title, demo) {
       entries.push(["Узел погоды", `${data.weather_node.lat.toFixed(4)}, ${data.weather_node.lon.toFixed(4)}`]);
     }
   }
-  details(result, entries);
-  if (weather?.steps) {
-    const breakdown = element("details", "", result, "breakdown");
+  details(target, entries);
+  if (weather?.steps?.length) {
+    const breakdown = element("details", "", target, "breakdown");
+    breakdown.open = true;
     element("summary", "Пошаговый расчёт погодного класса", breakdown);
     element("p", "Точка росы: γ = ln(RH/100) + 17,625 × T/(243,04 + T), Td = 243,04 × γ/(17,625 − γ). Если точка росы задана, используется её значение.", breakdown);
-    const table = element("table", "", breakdown);
+    const scroller = element("div", "", breakdown, "breakdown-table");
+    scroller.tabIndex = 0;
+    scroller.setAttribute("role", "region");
+    scroller.setAttribute("aria-label", "Таблица расчёта по дням");
+    const table = element("table", "", scroller);
     const header = element("tr", "", element("thead", "", table));
-    for (const label of ["Дата", "Влажность", "Осадки", "Вклад в показатель"]) element("th", label, header);
+    for (const label of ["Дата", "Влажность", "Осадки", "Вклад в показатель"]) {
+      element("th", label, header).scope = "col";
+    }
     const rows = element("tbody", "", table);
     for (const day of weather.steps) {
       const row = element("tr", "", rows);
       const reset = day.date === weather.rain_reset_date ? " · начало периода" : "";
-      for (const item of [day.date + reset, day.humidity_pct == null ? "—" : `${day.humidity_pct}%`,
+      for (const item of [day.date + reset, day.humidity_pct == null ? "—" : `${day.humidity_pct.toFixed(2)}%`,
            `${day.precipitation_mm} мм`,
-           `max(0, ${day.temperature_c}) × max(0, ${day.temperature_c} − (${day.dew_point_c})) ≈ ${day.contribution}`]) {
+           `max(0, ${day.temperature_c.toFixed(2)}) × max(0, ${day.temperature_c.toFixed(2)} − (${day.dew_point_c})) ≈ ${day.contribution}`]) {
         element("td", item, row);
       }
     }
     const label = weather.class ? roman[weather.class] : `от ${roman[weather.minimum_class]}`;
     element("p", `Сумма вкладов ≈ ${weather.index}. Класс ${label}. Верхние границы I–IV: 300, 1000, 4000, 10000. Выше 10000 — V.`, breakdown);
   }
-  if (data.weather_error) element("p", data.weather_error, result, "status");
+  if (data.weather_error) element("p", data.weather_error, target, "status");
   if (weather && !weather.history_complete) {
-    element("p", `За ${weather.days_used} дней не найден день с осадками более 3 мм.`, result, "status");
+    element("p", `За ${weather.days_used} дней не найден день с осадками более 3 мм.`, target, "status");
   }
+  return heading;
 }
 
 async function post(path, body) {
@@ -333,7 +341,7 @@ function showAreaResult(data, bounds) {
   map.hazardZones = data.hazard_zones;
   map.datasetDemo = data.demo;
   map.showArea(bounds);
-  byId("map-hint").textContent = "Зелёный контур — лес. Красный — оценённая зона IV–V. Нажмите на лес или пробу для расчёта.";
+  byId("map-hint").textContent = "Зелёный контур — лес. Красный — оценённая зона IV–V. Нажмите на пробу или выберите её в списке «Проба для расчёта».";
   result.replaceChildren();
   element("h3", `Результат по лесным участкам${data.demo ? " · демо" : ""}`, result);
   const meta = data.meta;
@@ -356,7 +364,40 @@ function showAreaResult(data, bounds) {
   const unavailable = data.samples.filter((sample) => !sample.weather);
   if (unavailable.length) element("p", `Без погоды: ${unavailable.length} из ${data.samples.length}. ${unavailable[0].weather_error}`, result, "status");
   if (data.hazard_zones.length) element("p", "Граница опасной зоны оценена по ближайшим погодным пробам внутри леса.", result);
+  if (data.samples.length) {
+    const controls = element("div", "", result, "sample-controls");
+    const label = element("label", "Проба для расчёта", controls);
+    label.htmlFor = "sample-picker";
+    const picker = element("select", "", controls);
+    picker.id = "sample-picker";
+    data.samples.forEach((sample, index) => {
+      const mark = sample.weather?.class ? roman[sample.weather.class]
+        : sample.weather ? `от ${roman[sample.weather.minimum_class]}` : "нет погоды";
+      element("option", `№ ${index + 1} · ${sample.lat.toFixed(4)}, ${sample.lon.toFixed(4)} · ${mark}`, picker).value = String(index);
+    });
+    const estimate = element("section", "", result, "sample-estimate");
+    estimate.id = "sample-estimate";
+    picker.setAttribute("aria-controls", estimate.id);
+    picker.onchange = () => showAreaSample(data.samples[Number(picker.value)]);
+    const first = data.samples.find((sample) => sample.weather?.steps?.length) ?? data.samples[0];
+    showAreaSample(first);
+  }
   lastArea = data;
+}
+
+function showAreaSample(sample, fromMap = false) {
+  const picker = byId("sample-picker");
+  const estimate = byId("sample-estimate");
+  if (!picker || !estimate) return;
+  const index = map.samples.indexOf(sample);
+  picker.value = String(index);
+  const type = sample.refined ? "Дополнительная проба" : "Погодная проба";
+  const heading = showEstimate(sample, `${type} № ${index + 1}`, map.datasetDemo, estimate);
+  if (fromMap) {
+    heading.tabIndex = -1;
+    heading.focus({preventScroll: true});
+    heading.scrollIntoView({block: "nearest"});
+  }
 }
 
 function stopDrawing() {
