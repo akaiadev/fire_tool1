@@ -52,21 +52,31 @@ figcaption { justify-content: space-between; padding: .85rem 1rem; font-size: .8
 .map-key span::before { content: ""; display: inline-block; width: .7rem; height: .7rem; margin-right: .4rem; border-radius: 2px; background: #528b68; }
 .map-key span + span::before { background: #ab4f33; }
 .guide { padding-block: 2.4rem 3.5rem; border-top: 1px solid var(--line); }
-.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.75rem; padding: 0; margin: 1.6rem 0; list-style: none; counter-reset: step; }
-.steps li { counter-increment: step; border-top: 2px solid var(--line); padding-top: 1rem; }
-.steps li::before { content: counter(step); display: inline-grid; place-items: center; margin-bottom: .8rem; width: 1.8rem; aspect-ratio: 1; background: #deebe0; color: var(--green); font-weight: 750; border-radius: 50%; }
-.steps p, .source-list dd { margin: .55rem 0 0; color: var(--muted); line-height: 1.55; }
-.demo-note { padding: .95rem 1.1rem; background: #e9f1e7; border-left: 3px solid #659477; line-height: 1.55; }
+.steps { padding-left: 1.45rem; margin: 1.5rem 0 0; }
+.guide-step { padding: 1.5rem 0; border-top: 1px solid var(--line); }
+.guide-step::marker { color: var(--green); font-weight: 750; }
+.step-copy { display: inline-block; vertical-align: top; width: 56%; padding-right: 1.5rem; }
+.step-copy ul { padding-left: 1.2rem; }
+.step-copy li + li { margin-top: .75rem; }
+.step-copy li, .source-list dd { color: var(--muted); line-height: 1.55; }
+.source-list dd { margin: .55rem 0 0; }
+.guide-shot { display: inline-block; vertical-align: top; width: 42%; max-width: 475px; margin: 0; }
+.guide-shot-panel { max-width: 320px; }
+.guide-shot a { display: block; }
+.guide-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: .55rem; }
+.guide-shot figcaption { padding: .55rem 0 0; display: block; }
+.demo-note { margin-top: 1rem; padding: .95rem 1.1rem; background: #e9f1e7; border-left: 3px solid #659477; line-height: 1.55; }
 .sources { background: #e4eee4; padding-block: 2.65rem; }
 .source-list { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.5rem; margin: 1.55rem 0 0; }
 .source-list dt { font-weight: 740; color: var(--green); }
 .footer { color: var(--muted); font-size: .9rem; }
 @media (max-width: 760px) {
   .hero { grid-template-columns: 1fr; padding-block: 2.75rem; }
+  .step-copy, .guide-shot { display: block; width: 100%; padding-right: 0; }
   .source-list { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 520px) {
   .shell { width: calc(100% - 2rem); }
   .masthead { align-items: flex-start; flex-direction: column; }
-  .steps, .source-list { grid-template-columns: 1fr; gap: 1rem; }
+  .source-list { grid-template-columns: 1fr; gap: 1rem; }
 }
