@@ -403,7 +403,7 @@ byId("open-map").onclick = () => {
       inputs: Object.fromEntries([...assessment.querySelectorAll("input[id],select[id]")]
         .map((input) => [input.id, input.type === "checkbox" ? input.checked : input.value])),
     }));
-    window.open("/map?map=1", "_blank");
+    window.open("/?map=1", "_blank");
   } catch {
     byId("map-hint").textContent = "Не удалось сохранить состояние карты для новой вкладки.";
   }
