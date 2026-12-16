@@ -121,7 +121,14 @@ def forest_details(inventory, lat, lon, forest_type=None, natural_class=None, de
 
 
 @app.get("/", include_in_schema=False)
-async def home():
+async def home(request: Request):
+    if "map" in request.query_params:
+        return await map_page()
+    return FileResponse(ROOT / "static/landing.html")
+
+
+@app.get("/map", include_in_schema=False)
+async def map_page():
     return FileResponse(ROOT / "static/index.html")
 
 
